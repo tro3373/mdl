@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { writeFile, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as primary from './engines/primary.mjs';
 import * as playwright from './engines/playwright.mjs';
 import * as markitdown from './engines/markitdown.mjs';
@@ -223,10 +224,18 @@ async function main(argv) {
   return okCount === allUrls.length ? 0 : 1;
 }
 
-const isMain =
-  import.meta.url === `file://${process.argv[1]}` ||
-  import.meta.url.endsWith(process.argv[1]) ||
-  process.argv[1]?.endsWith('cli.mjs');
+function isInvokedAsMain() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(entry) === selfPath;
+  } catch {
+    return entry === selfPath || entry.endsWith('cli.mjs');
+  }
+}
+
+const isMain = isInvokedAsMain();
 
 if (isMain) {
   main(process.argv.slice(2)).then(
