@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as primary from './engines/primary.mjs';
 import * as playwright from './engines/playwright.mjs';
 import * as markitdown from './engines/markitdown.mjs';
+import * as x from './engines/x.mjs';
 import { buildFrontmatter } from './frontmatter.mjs';
 import {
   sanitizeTitle,
@@ -17,10 +18,20 @@ import { VALID_IMAGE_STYLES } from './convert.mjs';
 
 const SUPPORTED_ENGINES = ['playwright', 'markitdown', 'none'];
 const ENGINE_RUNNERS = {
+  x: x.run,
   primary: primary.run,
   playwright: playwright.run,
   markitdown: markitdown.run,
 };
+
+// Engines that must run before `primary` for the URLs they claim. X status
+// pages return a login wall that Readability happily converts, so a fallback
+// entry would never fire.
+const PREFERRED_ENGINES = [{ name: 'x', matches: x.matches }];
+
+function preferredEngines(url) {
+  return PREFERRED_ENGINES.filter((e) => e.matches(url)).map((e) => e.name);
+}
 
 const USAGE = `mdl: convert web pages to Markdown via Mozilla Readability + Turndown
 
@@ -145,6 +156,7 @@ function composeOutput({ result, frontmatter, url }) {
     out += buildFrontmatter({
       title: result.title || extractTitleFromMarkdown(result.markdown) || '',
       source: result.source || url,
+      ...result.meta,
       clipped: new Date().toISOString(),
     });
   }
@@ -160,7 +172,11 @@ function resolveTitle(result) {
 }
 
 async function handleUrl(url, opts) {
-  const engines = ['primary', ...validateFallback(opts.fallback)];
+  const engines = [
+    ...preferredEngines(url),
+    'primary',
+    ...validateFallback(opts.fallback),
+  ];
   const result = await runEngines(url, engines, {
     imageStyle: opts.imageStyle,
   });

@@ -2,11 +2,14 @@ function yamlEscape(v) {
   return String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-export function buildFrontmatter({ title, source, clipped }) {
+const FIELD_ORDER = ['title', 'source', 'author', 'posted', 'clipped'];
+
+export function buildFrontmatter(fields) {
   const lines = ['---'];
-  if (title) lines.push(`title: "${yamlEscape(title)}"`);
-  if (source) lines.push(`source: "${yamlEscape(source)}"`);
-  if (clipped) lines.push(`clipped: "${yamlEscape(clipped)}"`);
+  for (const key of FIELD_ORDER) {
+    const v = fields[key];
+    if (v) lines.push(`${key}: "${yamlEscape(v)}"`);
+  }
   lines.push('---', '');
   return lines.join('\n');
 }
