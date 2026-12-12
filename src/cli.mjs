@@ -7,6 +7,7 @@ import * as primary from './engines/primary.mjs';
 import * as playwright from './engines/playwright.mjs';
 import * as markitdown from './engines/markitdown.mjs';
 import * as x from './engines/x.mjs';
+import * as youtube from './engines/youtube.mjs';
 import { buildFrontmatter } from './frontmatter.mjs';
 import {
   sanitizeTitle,
@@ -19,15 +20,19 @@ import { VALID_IMAGE_STYLES } from './convert.mjs';
 const SUPPORTED_ENGINES = ['playwright', 'markitdown', 'none'];
 const ENGINE_RUNNERS = {
   x: x.run,
+  youtube: youtube.run,
   primary: primary.run,
   playwright: playwright.run,
   markitdown: markitdown.run,
 };
 
-// Engines that must run before `primary` for the URLs they claim. X status
-// pages return a login wall that Readability happily converts, so a fallback
-// entry would never fire.
-const PREFERRED_ENGINES = [{ name: 'x', matches: x.matches }];
+// Engines that own the URLs they claim: no other engine runs for those URLs.
+// X status pages return a login wall that Readability happily converts, so
+// falling back would save the wall as if it were the post.
+const PREFERRED_ENGINES = [
+  { name: 'x', matches: x.matches },
+  { name: 'youtube', matches: youtube.matches },
+];
 
 function preferredEngines(url) {
   return PREFERRED_ENGINES.filter((e) => e.matches(url)).map((e) => e.name);
@@ -172,11 +177,9 @@ function resolveTitle(result) {
 }
 
 async function handleUrl(url, opts) {
-  const engines = [
-    ...preferredEngines(url),
-    'primary',
-    ...validateFallback(opts.fallback),
-  ];
+  const preferred = preferredEngines(url);
+  const engines =
+    preferred.length > 0 ? preferred : ['primary', ...validateFallback(opts.fallback)];
   const result = await runEngines(url, engines, {
     imageStyle: opts.imageStyle,
   });

@@ -94,7 +94,7 @@ disambiguated with `_1`, `_2`, ...
 
 X status pages are behind a login wall, so a plain `fetch` + Readability pass
 silently returns the login prompt as if it were the article. `mdl` detects
-status URLs and routes them to a dedicated engine **before** `primary`, using
+status URLs and routes them to a dedicated engine **instead of** `primary`, using
 [FxTwitter](https://github.com/FixTweet/FxTwitter)'s public JSON API.
 
 ```sh
@@ -140,16 +140,63 @@ Matched hosts are `x.com`, `twitter.com`, `vxtwitter.com`, `fxtwitter.com`,
 the normal engine chain.
 
 If the API is unreachable or the post is unavailable (deleted, protected,
-suspended), the engine yields and the normal chain (`primary` -> fallbacks)
-runs. Note that this sends the requested URL to a third-party service; FxTwitter
+suspended), the URL fails; `primary` and the fallbacks are not tried, since
+they would save the login wall. Note that this sends the requested URL to a third-party service; FxTwitter
 is MIT-licensed and self-hostable, and `MDL_FXTWITTER_API` overrides the API
 base (default `https://api.fxtwitter.com`).
+
+## YouTube videos
+
+YouTube watch pages are rendered client-side, so a plain `fetch` + Readability
+pass yields nothing. `mdl` detects video URLs and routes them to a dedicated
+engine **instead of** `primary`. Title, channel, publish date, duration and
+description come from the watch page; the transcript (captions) comes from
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), which must be on `$PATH`.
+
+```sh
+mdl --stdout https://www.youtube.com/watch?v=oI7gyuR4nBM
+```
+
+```markdown
+# <video title>
+
+-- <channel> · 2026-12-11 · 8:26
+
+## Description
+
+<video description>
+
+## Transcript
+
+Language: ja (auto-generated)
+
+[0:00](https://www.youtube.com/watch?v=oI7gyuR4nBM&t=0s) <first minute of captions>
+
+[1:01](https://www.youtube.com/watch?v=oI7gyuR4nBM&t=61s) <next minute>
+```
+
+The transcript is grouped into one paragraph per minute, each linked to its
+timestamp. The track is the video's original language: a manual track if one
+exists, otherwise the auto-generated one. Translated tracks are never used.
+
+Matched forms are `/watch?v=<id>`, `/shorts/<id>`, `/live/<id>` and
+`/embed/<id>` on `youtube.com` (plus `www.` / `m.` / `music.`), and
+`youtu.be/<id>`. Channel, playlist and other YouTube pages go through the
+normal engine chain.
+
+Without yt-dlp (or when the video has no captions, or yt-dlp fails), the
+engine prints a warning on stderr and still outputs the title and description
+without a `## Transcript` section. If the watch page cannot be fetched or the
+video is unplayable (private, age-gated, removed), the URL fails; `primary`
+and the fallbacks are not tried. `MDL_YTDLP` overrides the yt-dlp command (default
+`yt-dlp`).
 
 ## Fallback engines
 
 | Engine       | Required                                              |
 | ------------ | ----------------------------------------------------- |
-| `x`          | Always available. Auto-selected for X status URLs only, ahead of `primary` (not listable in `--fallback`) |
+| `x`          | Always available. Auto-selected for X status URLs only, instead of `primary` and fallbacks (not listable in `--fallback`) |
+| `youtube`    | Page metadata always; transcript needs `yt-dlp` on `$PATH`. Auto-selected for YouTube video URLs only, instead of `primary` and fallbacks (not listable in `--fallback`) |
 | `primary`    | Always available (Node 20+ `fetch`)                   |
 | `playwright` | `npm i playwright` + `npx playwright install chromium` (optional dep) |
 | `markitdown` | External CLI on `$PATH` (`pipx install markitdown`)   |

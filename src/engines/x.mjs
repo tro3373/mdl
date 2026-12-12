@@ -4,6 +4,8 @@
 // which is both richer and cheaper than parsing HTML.
 // API shape: https://github.com/FixTweet/FxTwitter (packages/atmosphere/src/types/api-schemas.ts)
 
+import { escapeMd } from '../markdown.mjs';
+
 const DEFAULT_API_BASE = 'https://api.fxtwitter.com';
 
 const X_HOSTS = new Set([
@@ -42,12 +44,6 @@ function apiBase() {
 
 // Facet indices count code points, JS string indices count UTF-16 code units.
 // Splitting into a code point array keeps them aligned for posts with emoji.
-function escapeMd(s) {
-  return s
-    .replace(/([\\`*_[\]])/g, '\\$1')
-    .replace(/^(\s*)([#>+-])/gm, '$1\\$2');
-}
-
 function renderFacet(facet, literal) {
   switch (facet.type) {
     case 'url':
