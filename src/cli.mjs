@@ -27,9 +27,8 @@ const ENGINE_RUNNERS = {
 };
 
 // Engines that must run before `primary` for the URLs they claim. X status
-// pages return a login wall that Readability happily converts, and YouTube
-// watch pages are client-rendered so Readability yields nothing; a fallback
-// entry would never fire for either.
+// pages return a login wall that Readability happily converts, so a fallback
+// entry would never fire.
 const PREFERRED_ENGINES = [
   { name: 'x', matches: x.matches },
   { name: 'youtube', matches: youtube.matches },

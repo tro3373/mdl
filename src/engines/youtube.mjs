@@ -1,8 +1,5 @@
-// YouTube watch pages are rendered client-side, so `fetch` + Readability yields
-// nothing useful. Title, channel and description come from the
-// `ytInitialPlayerResponse` JSON embedded in the watch page. The caption
-// `baseUrl`s in that JSON return an empty body without the player's
-// proof-of-origin tokens, so the transcript is fetched with yt-dlp instead.
+// Caption `baseUrl`s in `ytInitialPlayerResponse` return an empty body without
+// the player's proof-of-origin tokens, so the transcript is fetched with yt-dlp.
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
@@ -82,17 +79,15 @@ export function parseWatchPage(html) {
   };
 }
 
-// Translation tracks are never offered in `captionTracks`; the original
-// language is the one YouTube auto-generated (`kind: "asr"`).
 export function pickTrack(captionTracks) {
   const isAsr = (t) => t.kind === 'asr';
   const isManual = (t) => !t.kind;
-  const asr = captionTracks.find(isAsr);
+  const originalLanguage = captionTracks.find(isAsr)?.languageCode;
   const manual = captionTracks.find(
-    (t) => isManual(t) && asr && t.languageCode === asr.languageCode
+    (t) => isManual(t) && originalLanguage && t.languageCode === originalLanguage
   );
   if (manual) return { languageCode: manual.languageCode, auto: false };
-  if (asr) return { languageCode: asr.languageCode, auto: true };
+  if (originalLanguage) return { languageCode: originalLanguage, auto: true };
   const firstManual = captionTracks.find(isManual);
   if (firstManual) return { languageCode: firstManual.languageCode, auto: false };
   return null;
