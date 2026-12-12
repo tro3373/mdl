@@ -51,7 +51,7 @@ function watchUrl(id) {
 }
 
 export function parseWatchPage(html) {
-  const m = /ytInitialPlayerResponse\s*=\s*(\{.+?\});(?:var|<\/script>)/s.exec(html);
+  const m = /ytInitialPlayerResponse\s*=\s*(\{.+?\});(?:var meta|<\/script>)/s.exec(html);
   if (!m) return null;
   let player;
   try {
@@ -107,7 +107,7 @@ export function json3ToParagraphs(json3, chunkMs = 60000) {
       paragraphs.push({ startMs, bucket, raw: text });
       continue;
     }
-    if (last) last.raw += text;
+    if (last) last.raw += (event.aAppend ? '' : '\n') + text;
   }
   return paragraphs
     .map(({ startMs, raw }) => ({ startMs, text: joinCaptionLines(raw) }))
@@ -122,22 +122,24 @@ export function formatClock(totalSeconds) {
   return h > 0 ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
 }
 
-function escapeText(s) {
-  return escapeMd(s).replace(/</g, '\\<');
-}
-
 const BARE_URL = /https?:\/\/[^\s<>]+/g;
-const TRAILING_PUNCT = /[.,;:!?)\]}'"」』）。、]+$/;
+const TRAILING_PUNCT = /[.,;:!?\]}'"」』）。、]+$/;
+
+function trimUrl(raw) {
+  const url = raw.replace(TRAILING_PUNCT, '');
+  const unbalanced = url.endsWith(')') && url.split('(').length < url.split(')').length;
+  return unbalanced ? trimUrl(url.slice(0, -1)) : url;
+}
 
 function renderLine(line) {
   let out = '';
   let cur = 0;
   for (const m of line.matchAll(BARE_URL)) {
-    const url = m[0].replace(TRAILING_PUNCT, '');
-    out += escapeText(line.slice(cur, m.index)) + `<${url}>`;
+    const url = trimUrl(m[0]);
+    out += escapeMd(line.slice(cur, m.index)) + `<${url}>`;
     cur = m.index + url.length;
   }
-  return out + escapeText(line.slice(cur));
+  return out + escapeMd(line.slice(cur));
 }
 
 function renderDescription(description) {
@@ -158,7 +160,7 @@ function renderTranscript(transcript, id) {
   const note = transcript.auto ? ' (auto-generated)' : '';
   const lines = transcript.paragraphs.map((p) => {
     const sec = Math.floor(p.startMs / 1000);
-    return `[${formatClock(sec)}](${watchUrl(id)}&t=${sec}s) ${escapeText(p.text)}`;
+    return `[${formatClock(sec)}](${watchUrl(id)}&t=${sec}s) ${escapeMd(p.text)}`;
   });
   return [`Language: ${transcript.languageCode}${note}`, ...lines].join('\n\n');
 }
@@ -174,12 +176,12 @@ export function postedAt(video) {
 
 export function videoToMarkdown(video, transcript) {
   const byline = [
-    video.channel && escapeText(video.channel),
+    video.channel && escapeMd(video.channel),
     publishedDate(video.publishDate),
     video.lengthSeconds > 0 && formatClock(video.lengthSeconds),
   ].filter(Boolean);
 
-  const parts = [`# ${escapeText(video.title)}`];
+  const parts = [`# ${escapeMd(video.title)}`];
   if (byline.length > 0) parts.push(`-- ${byline.join(' · ')}`);
   if (video.description.trim()) {
     parts.push('## Description', renderDescription(video.description));
@@ -209,6 +211,7 @@ async function fetchTranscript(id, track) {
       ytdlpCommand(),
       [
         '--skip-download',
+        '--ignore-no-formats-error',
         track.auto ? '--write-auto-subs' : '--write-subs',
         '--sub-langs',
         `^${escapeRegExp(track.languageCode)}$`,
@@ -219,7 +222,7 @@ async function fetchTranscript(id, track) {
         join(dir, 'sub.%(ext)s'),
         watchUrl(id),
       ],
-      { timeout: YTDLP_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }
+      { cwd: dir, timeout: YTDLP_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }
     );
     const file = (await readdir(dir)).find((f) => f.endsWith('.json3'));
     if (!file) throw new Error('yt-dlp wrote no subtitle file');
@@ -251,7 +254,7 @@ async function tryTranscript(video) {
 
 async function fetchVideo(id) {
   try {
-    const html = await fetchHtml(watchUrl(id), { 'Accept-Language': 'ja,en;q=0.8' });
+    const html = await fetchHtml(watchUrl(id));
     const video = parseWatchPage(html);
     if (!video) {
       warn('player response not found in watch page');

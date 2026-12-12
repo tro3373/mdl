@@ -9,6 +9,7 @@ import {
   formatClock,
   postedAt,
   videoToMarkdown,
+  run,
 } from '../src/engines/youtube.mjs';
 
 const ID = 'oI7gyuR4nBM';
@@ -202,8 +203,8 @@ test('parseWatchPage は埋め込み player response から動画情報を取る
 test('parseWatchPage は player response が無い・壊れた HTML で null', () => {
   const cases = [
     '<html></html>',
-    '<script>ytInitialPlayerResponse = {not json};var a;</script>',
-    '<script>ytInitialPlayerResponse = {"videoDetails":{}};var a;</script>',
+    '<script>ytInitialPlayerResponse = {not json};var meta = 1;</script>',
+    '<script>ytInitialPlayerResponse = {"videoDetails":{}};var meta = 1;</script>',
   ];
   for (const html of cases) {
     assert.equal(parseWatchPage(html), null, html);
@@ -278,5 +279,78 @@ test('videoToMarkdown は transcript と description が無ければ節を省く
     const md = videoToMarkdown(video, transcript);
     for (const s of absent) assert.ok(!md.includes(s), `${name}: ${s}`);
     for (const s of present) assert.ok(md.includes(s), `${name}: ${s}`);
+  }
+});
+
+test('json3ToParagraphs は区切り event の無い手動字幕の cue を空白でつなぐ', () => {
+  const events = [ev(0, 'How are you?'), ev(1500, '(Audience) Good.'), ev(3000, "It's been great")];
+  assert.deepEqual(json3ToParagraphs({ events }), [
+    { startMs: 0, text: "How are you? (Audience) Good. It's been great" },
+  ]);
+});
+
+test('json3ToParagraphs は ASR の追記 event (aAppend) を前の行に続ける', () => {
+  const events = [
+    ev(0, 'メタン、'),
+    { ...ev(500, 'この箱'), aAppend: 1 },
+    { ...ev(900, '\n'), aAppend: 1 },
+    ev(1000, 'だ。'),
+  ];
+  assert.deepEqual(json3ToParagraphs({ events }), [{ startMs: 0, text: 'メタン、この箱だ。' }]);
+});
+
+test('parseWatchPage は文字列の中の };var で player response を切らない', () => {
+  const html = PAGE.replace('line1\\nline2', 'if (x) {};var y = 1');
+  assert.equal(parseWatchPage(html)?.description, 'if (x) {};var y = 1');
+});
+
+test('videoToMarkdown は概要欄の URL の対応する括弧を残し、< を逃がす', () => {
+  const cases = [
+    ['(see https://en.wikipedia.org/wiki/Mercury_(planet))', '(see <https://en.wikipedia.org/wiki/Mercury_(planet)>)'],
+    ['https://example.com/a).', '<https://example.com/a>).'],
+    ['a <b> c', 'a \\<b> c'],
+  ];
+  for (const [description, expected] of cases) {
+    const md = videoToMarkdown({ ...VIDEO, description }, null);
+    assert.ok(md.includes(`## Description\n\n${expected}\n`), description);
+  }
+});
+
+const withRun = async (html, fn) => {
+  const realFetch = globalThis.fetch;
+  const realYtdlp = process.env.MDL_YTDLP;
+  const realWrite = process.stderr.write;
+  const stderr = [];
+  globalThis.fetch = async () => new Response(html, { status: 200 });
+  process.env.MDL_YTDLP = '/nonexistent/yt-dlp';
+  process.stderr.write = (chunk) => stderr.push(String(chunk)) > 0;
+  try {
+    return await fn(stderr);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.stderr.write = realWrite;
+    if (realYtdlp === undefined) delete process.env.MDL_YTDLP;
+    else process.env.MDL_YTDLP = realYtdlp;
+  }
+};
+
+test('run は yt-dlp が無くても題と概要欄を出し、字幕の節を省いて警告する', async () => {
+  await withRun(PAGE, async (stderr) => {
+    const result = await run({ url: `https://youtu.be/${ID}` });
+    assert.equal(result.title, 'メタンの箱');
+    assert.equal(result.source, `https://www.youtube.com/watch?v=${ID}`);
+    assert.deepEqual(result.meta, { author: 'Some Channel', posted: '2026-12-11T09:00:07.000Z' });
+    assert.ok(result.markdown.includes('## Description'));
+    assert.ok(!result.markdown.includes('## Transcript'));
+    assert.ok(stderr.some((l) => l.includes('/nonexistent/yt-dlp not found')), stderr.join(''));
+  });
+});
+
+test('run は再生できない動画と player response の無いページで null', async () => {
+  const unplayable = PAGE.replace('"status":"OK"', '"status":"LOGIN_REQUIRED"');
+  for (const html of [unplayable, '<html></html>']) {
+    await withRun(html, async () => {
+      assert.equal(await run({ url: `https://youtu.be/${ID}` }), null);
+    });
   }
 });

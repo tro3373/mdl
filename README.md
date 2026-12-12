@@ -94,7 +94,7 @@ disambiguated with `_1`, `_2`, ...
 
 X status pages are behind a login wall, so a plain `fetch` + Readability pass
 silently returns the login prompt as if it were the article. `mdl` detects
-status URLs and routes them to a dedicated engine **before** `primary`, using
+status URLs and routes them to a dedicated engine **instead of** `primary`, using
 [FxTwitter](https://github.com/FixTweet/FxTwitter)'s public JSON API.
 
 ```sh
@@ -140,8 +140,8 @@ Matched hosts are `x.com`, `twitter.com`, `vxtwitter.com`, `fxtwitter.com`,
 the normal engine chain.
 
 If the API is unreachable or the post is unavailable (deleted, protected,
-suspended), the engine yields and the normal chain (`primary` -> fallbacks)
-runs. Note that this sends the requested URL to a third-party service; FxTwitter
+suspended), the URL fails; `primary` and the fallbacks are not tried, since
+they would save the login wall. Note that this sends the requested URL to a third-party service; FxTwitter
 is MIT-licensed and self-hostable, and `MDL_FXTWITTER_API` overrides the API
 base (default `https://api.fxtwitter.com`).
 
@@ -149,7 +149,7 @@ base (default `https://api.fxtwitter.com`).
 
 YouTube watch pages are rendered client-side, so a plain `fetch` + Readability
 pass yields nothing. `mdl` detects video URLs and routes them to a dedicated
-engine **before** `primary`. Title, channel, publish date, duration and
+engine **instead of** `primary`. Title, channel, publish date, duration and
 description come from the watch page; the transcript (captions) comes from
 [yt-dlp](https://github.com/yt-dlp/yt-dlp), which must be on `$PATH`.
 
@@ -187,16 +187,16 @@ normal engine chain.
 Without yt-dlp (or when the video has no captions, or yt-dlp fails), the
 engine prints a warning on stderr and still outputs the title and description
 without a `## Transcript` section. If the watch page cannot be fetched or the
-video is unplayable (private, age-gated, removed), the engine yields and the
-normal chain runs. `MDL_YTDLP` overrides the yt-dlp command (default
+video is unplayable (private, age-gated, removed), the URL fails; `primary`
+and the fallbacks are not tried. `MDL_YTDLP` overrides the yt-dlp command (default
 `yt-dlp`).
 
 ## Fallback engines
 
 | Engine       | Required                                              |
 | ------------ | ----------------------------------------------------- |
-| `x`          | Always available. Auto-selected for X status URLs only, ahead of `primary` (not listable in `--fallback`) |
-| `youtube`    | Page metadata always; transcript needs `yt-dlp` on `$PATH`. Auto-selected for YouTube video URLs only, ahead of `primary` (not listable in `--fallback`) |
+| `x`          | Always available. Auto-selected for X status URLs only, instead of `primary` and fallbacks (not listable in `--fallback`) |
+| `youtube`    | Page metadata always; transcript needs `yt-dlp` on `$PATH`. Auto-selected for YouTube video URLs only, instead of `primary` and fallbacks (not listable in `--fallback`) |
 | `primary`    | Always available (Node 20+ `fetch`)                   |
 | `playwright` | `npm i playwright` + `npx playwright install chromium` (optional dep) |
 | `markitdown` | External CLI on `$PATH` (`pipx install markitdown`)   |

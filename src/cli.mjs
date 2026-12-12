@@ -26,9 +26,9 @@ const ENGINE_RUNNERS = {
   markitdown: markitdown.run,
 };
 
-// Engines that must run before `primary` for the URLs they claim. X status
-// pages return a login wall that Readability happily converts, so a fallback
-// entry would never fire.
+// Engines that own the URLs they claim: no other engine runs for those URLs.
+// X status pages return a login wall that Readability happily converts, so
+// falling back would save the wall as if it were the post.
 const PREFERRED_ENGINES = [
   { name: 'x', matches: x.matches },
   { name: 'youtube', matches: youtube.matches },
@@ -177,11 +177,9 @@ function resolveTitle(result) {
 }
 
 async function handleUrl(url, opts) {
-  const engines = [
-    ...preferredEngines(url),
-    'primary',
-    ...validateFallback(opts.fallback),
-  ];
+  const preferred = preferredEngines(url);
+  const engines =
+    preferred.length > 0 ? preferred : ['primary', ...validateFallback(opts.fallback)];
   const result = await runEngines(url, engines, {
     imageStyle: opts.imageStyle,
   });
