@@ -198,7 +198,7 @@ and the fallbacks are not tried. `MDL_YTDLP` overrides the yt-dlp command (defau
 | `x`          | Always available. Auto-selected for X status URLs only, instead of `primary` and fallbacks (not listable in `--fallback`) |
 | `youtube`    | Page metadata always; transcript needs `yt-dlp` on `$PATH`. Auto-selected for YouTube video URLs only, instead of `primary` and fallbacks (not listable in `--fallback`) |
 | `primary`    | Always available (Node 20+ `fetch`)                   |
-| `playwright` | `npm i playwright` + `npx playwright install chromium` (optional dep) |
+| `playwright` | `npm i playwright` (optional dep). Chromium is downloaded on first use; `MDL_PLAYWRIGHT_AUTO_INSTALL=0` turns that off and prints the install command instead |
 | `markitdown` | External CLI on `$PATH` (`pipx install markitdown`)   |
 | `none`       | Sentinel to stop fallback                             |
 
