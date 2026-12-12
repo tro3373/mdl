@@ -6,7 +6,8 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { escapeMd } from './x.mjs';
+import { escapeMd } from '../markdown.mjs';
+import { fetchHtml } from './primary.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -19,12 +20,6 @@ const YOUTUBE_HOSTS = new Set([
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const ID_PATH = /^\/(?:shorts|live|embed)\/([^/]+)/;
-
-const PAGE_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Accept-Language': 'ja,en;q=0.8',
-};
 
 const YTDLP_TIMEOUT_MS = 120_000;
 
@@ -102,18 +97,17 @@ function joinCaptionLines(text) {
 
 export function json3ToParagraphs(json3, chunkMs = 60000) {
   const paragraphs = [];
-  let bucket = -1;
   for (const event of json3?.events || []) {
     const text = (event.segs || []).map((s) => s.utf8 ?? '').join('');
     if (!text) continue;
-    const isBlank = text.trim() === '';
-    const eventBucket = Math.floor((event.tStartMs || 0) / chunkMs);
+    const startMs = event.tStartMs || 0;
+    const bucket = Math.floor(startMs / chunkMs);
     const last = paragraphs.at(-1);
-    if (!isBlank && (!last || eventBucket !== bucket)) {
-      paragraphs.push({ startMs: event.tStartMs || 0, raw: '' });
-      bucket = eventBucket;
+    if (text.trim() && last?.bucket !== bucket) {
+      paragraphs.push({ startMs, bucket, raw: text });
+      continue;
     }
-    if (paragraphs.length > 0) paragraphs.at(-1).raw += text;
+    if (last) last.raw += text;
   }
   return paragraphs
     .map(({ startMs, raw }) => ({ startMs, text: joinCaptionLines(raw) }))
@@ -196,6 +190,10 @@ export function videoToMarkdown(video, transcript) {
   return `${parts.join('\n\n')}\n`;
 }
 
+function warn(msg) {
+  process.stderr.write(`==> youtube: ${msg}\n`);
+}
+
 function ytdlpCommand() {
   return process.env.MDL_YTDLP || 'yt-dlp';
 }
@@ -204,7 +202,7 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export async function fetchTranscript(id, track) {
+async function fetchTranscript(id, track) {
   const dir = await mkdtemp(join(tmpdir(), 'mdl-yt-'));
   try {
     await execFileAsync(
@@ -236,7 +234,7 @@ export async function fetchTranscript(id, track) {
 async function tryTranscript(video) {
   const track = pickTrack(video.captionTracks);
   if (!track) {
-    process.stderr.write('==> youtube: no captions available, skipping transcript\n');
+    warn('no captions available, skipping transcript');
     return null;
   }
   try {
@@ -246,30 +244,26 @@ async function tryTranscript(video) {
       err.code === 'ENOENT'
         ? `${ytdlpCommand()} not found (install yt-dlp for transcripts)`
         : String(err.stderr || err.message).trim().split('\n').at(-1);
-    process.stderr.write(`==> youtube: transcript skipped: ${reason}\n`);
+    warn(`transcript skipped: ${reason}`);
     return null;
   }
 }
 
 async function fetchVideo(id) {
   try {
-    const res = await fetch(watchUrl(id), { redirect: 'follow', headers: PAGE_HEADERS });
-    if (!res.ok) {
-      process.stderr.write(`==> youtube: watch page returned HTTP ${res.status}\n`);
-      return null;
-    }
-    const video = parseWatchPage(await res.text());
+    const html = await fetchHtml(watchUrl(id), { 'Accept-Language': 'ja,en;q=0.8' });
+    const video = parseWatchPage(html);
     if (!video) {
-      process.stderr.write('==> youtube: player response not found in watch page\n');
+      warn('player response not found in watch page');
       return null;
     }
     if (video.status !== 'OK') {
-      process.stderr.write(`==> youtube: video not playable (${video.status || 'unknown'})\n`);
+      warn(`video not playable (${video.status || 'unknown'})`);
       return null;
     }
     return video;
   } catch (err) {
-    process.stderr.write(`==> youtube: watch page fetch failed: ${err.message}\n`);
+    warn(`watch page fetch failed: ${err.message}`);
     return null;
   }
 }
