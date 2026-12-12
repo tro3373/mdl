@@ -7,6 +7,7 @@ import * as primary from './engines/primary.mjs';
 import * as playwright from './engines/playwright.mjs';
 import * as markitdown from './engines/markitdown.mjs';
 import * as x from './engines/x.mjs';
+import * as youtube from './engines/youtube.mjs';
 import { buildFrontmatter } from './frontmatter.mjs';
 import {
   sanitizeTitle,
@@ -19,15 +20,20 @@ import { VALID_IMAGE_STYLES } from './convert.mjs';
 const SUPPORTED_ENGINES = ['playwright', 'markitdown', 'none'];
 const ENGINE_RUNNERS = {
   x: x.run,
+  youtube: youtube.run,
   primary: primary.run,
   playwright: playwright.run,
   markitdown: markitdown.run,
 };
 
 // Engines that must run before `primary` for the URLs they claim. X status
-// pages return a login wall that Readability happily converts, so a fallback
-// entry would never fire.
-const PREFERRED_ENGINES = [{ name: 'x', matches: x.matches }];
+// pages return a login wall that Readability happily converts, and YouTube
+// watch pages are client-rendered so Readability yields nothing; a fallback
+// entry would never fire for either.
+const PREFERRED_ENGINES = [
+  { name: 'x', matches: x.matches },
+  { name: 'youtube', matches: youtube.matches },
+];
 
 function preferredEngines(url) {
   return PREFERRED_ENGINES.filter((e) => e.matches(url)).map((e) => e.name);

@@ -42,7 +42,7 @@ function apiBase() {
 
 // Facet indices count code points, JS string indices count UTF-16 code units.
 // Splitting into a code point array keeps them aligned for posts with emoji.
-function escapeMd(s) {
+export function escapeMd(s) {
   return s
     .replace(/([\\`*_[\]])/g, '\\$1')
     .replace(/^(\s*)([#>+-])/gm, '$1\\$2');
