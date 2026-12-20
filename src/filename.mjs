@@ -67,7 +67,7 @@ function fileName(timestamp, title, suffix) {
  * the name stays within 255 UTF-8 bytes.
  */
 export function buildOutputPath({ dstDir, title, timestamp, exists = existsSync }) {
-  const safe = sanitizeTitle(title || 'untitled');
+  const safe = sanitizeTitle(title ?? '') || 'untitled';
   let candidate = join(dstDir, fileName(timestamp, safe, ''));
   let n = 1;
   while (exists(candidate)) {

@@ -103,18 +103,26 @@ test('buildOutputPath は日本語の長いタイトルを文字の途中で切�
   assert.match(name, /^20260101-000000_あ+\.md$/);
 });
 
-test('buildOutputPath は絵文字の列を途中で切らない', () => {
-  const family = '👨‍👩‍👧';
+test('buildOutputPath は肌色付きの絵文字を途中で切らない', () => {
+  const thumb = '👍🏽';
   const dst = buildOutputPath({
     dstDir: '/tmp',
-    title: family.repeat(30),
+    title: thumb.repeat(40),
     timestamp: '20260101-000000',
     exists: () => false,
   });
   const name = basename(dst);
-  assert.ok(bytes(name) <= 255);
-  const title = name.slice('20260101-000000_'.length, -'.md'.length);
-  assert.equal(title, family.repeat(title.length / family.length));
+  assert.equal(name, `20260101-000000_${thumb.repeat(29)}.md`);
+});
+
+test('buildOutputPath は禁止文字だけのタイトルなら untitled', () => {
+  const dst = buildOutputPath({
+    dstDir: '/tmp',
+    title: '!!!',
+    timestamp: '20260101-000000',
+    exists: () => false,
+  });
+  assert.equal(dst, '/tmp/20260101-000000_untitled.md');
 });
 
 test('buildOutputPath は衝突時のカウンタを付けても 255 byte 以内', () => {
