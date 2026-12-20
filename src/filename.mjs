@@ -39,13 +39,40 @@ export function extractTitleFromMarkdown(md) {
   return '';
 }
 
+// Linux ext4 and macOS APFS reject a file name longer than 255 UTF-8 bytes.
+const MAX_FILENAME_BYTES = 255;
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function truncateToBytes(s, maxBytes) {
+  let out = '';
+  let used = 0;
+  for (const { segment } of graphemes.segment(s)) {
+    const size = Buffer.byteLength(segment, 'utf8');
+    if (used + size > maxBytes) break;
+    out += segment;
+    used += size;
+  }
+  return out;
+}
+
+function fileName(timestamp, title, suffix) {
+  const fixed = `${timestamp}_${suffix}.md`;
+  const room = MAX_FILENAME_BYTES - Buffer.byteLength(fixed, 'utf8');
+  return `${timestamp}_${truncateToBytes(title, room)}${suffix}.md`;
+}
+
+/**
+ * Returns a path under dstDir that does not exist yet.
+ * The file name is `<timestamp>_<title>[_<n>].md`, with the title cut so
+ * the name stays within 255 UTF-8 bytes.
+ */
 export function buildOutputPath({ dstDir, title, timestamp, exists = existsSync }) {
   const safe = sanitizeTitle(title || 'untitled');
-  const base = `${timestamp}_${safe}`;
-  let candidate = join(dstDir, `${base}.md`);
+  let candidate = join(dstDir, fileName(timestamp, safe, ''));
   let n = 1;
   while (exists(candidate)) {
-    candidate = join(dstDir, `${base}_${n}.md`);
+    candidate = join(dstDir, fileName(timestamp, safe, `_${n}`));
     n += 1;
   }
   return candidate;
