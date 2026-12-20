@@ -89,6 +89,7 @@ clipped: "2026-05-19T12:00:00.000Z"
 
 File names are `<YYYYMMDD-HHMMSS>_<sanitized_title>.md`. Collisions are
 disambiguated with `_1`, `_2`, ...
+A long title is cut so the whole file name stays within 255 UTF-8 bytes.
 
 ## X (Twitter) posts
 
