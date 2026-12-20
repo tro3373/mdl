@@ -39,7 +39,6 @@ export function extractTitleFromMarkdown(md) {
   return '';
 }
 
-// Linux ext4 and macOS APFS reject a file name longer than 255 UTF-8 bytes.
 const MAX_FILENAME_BYTES = 255;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
