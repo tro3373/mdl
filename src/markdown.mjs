@@ -1,5 +1,11 @@
-export function escapeMd(s) {
+export function escapeMd(s, { atLineStart = true } = {}) {
+  const inline = s.replace(/([\\`*_[\]<])/g, '\\$1');
+  return atLineStart ? inline.replace(/^(\s*)([#>+-])/gm, '$1\\$2') : inline;
+}
+
+export function quoteMd(s) {
   return s
-    .replace(/([\\`*_[\]<])/g, '\\$1')
-    .replace(/^(\s*)([#>+-])/gm, '$1\\$2');
+    .split('\n')
+    .map((l) => (l ? `> ${l}` : '>'))
+    .join('\n');
 }
