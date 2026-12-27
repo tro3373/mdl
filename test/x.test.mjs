@@ -262,3 +262,19 @@ test('tweetToMarkdown はリプライ先と投票を出す', () => {
   assert.match(md, /- Yes -- 60% \(6\)/);
   assert.match(md, /- Total: 10 votes, 1 day left/);
 });
+
+test('tweetToMarkdown は /status の応答にある文字列のリプライ先を出す', () => {
+  const cases = [
+    [
+      { replying_to: 'someone', replying_to_status: '42' },
+      'Replying to [@someone](https://x.com/someone/status/42)',
+    ],
+    [
+      { replying_to: 'someone', replying_to_status: null },
+      'Replying to [@someone](https://x.com/someone)',
+    ],
+  ];
+  for (const [fields, want] of cases) {
+    assert.equal(tweetToMarkdown(withFields(fields)).split('\n\n')[1], want);
+  }
+});

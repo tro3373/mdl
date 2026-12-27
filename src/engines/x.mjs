@@ -153,12 +153,19 @@ function renderQuote(quote, imageStyle) {
     .join('\n');
 }
 
-function renderReplyingTo(replyingTo) {
-  if (!replyingTo?.screen_name) return '';
-  const url =
-    replyingTo.url ||
-    `https://x.com/${replyingTo.screen_name}/status/${replyingTo.status}`;
-  return `Replying to [@${replyingTo.screen_name}](${url})`;
+// API v1 returns the handle and the status id as two strings, v2 one object.
+function replyTarget(tweet) {
+  return typeof tweet.replying_to === 'string'
+    ? { screen_name: tweet.replying_to, status: tweet.replying_to_status }
+    : tweet.replying_to;
+}
+
+function renderReplyingTo(tweet) {
+  const target = replyTarget(tweet);
+  if (!target?.screen_name) return '';
+  const profile = `https://x.com/${target.screen_name}`;
+  const url = target.url || (target.status ? `${profile}/status/${target.status}` : profile);
+  return `Replying to [@${target.screen_name}](${url})`;
 }
 
 export function postedAt(tweet) {
@@ -210,7 +217,7 @@ export function tweetToMarkdown(tweet, opts = {}) {
     tweet.article?.title
       ? renderArticleTitle(tweet.article, 1)
       : `# ${buildTitle(tweet)}`,
-    renderReplyingTo(tweet.replying_to),
+    renderReplyingTo(tweet),
     renderPostText(tweet),
     tweet.article ? renderArticleBody(tweet.article, { imageStyle, level: 1 }) : '',
     ...renderAttachments(tweet, imageStyle),
