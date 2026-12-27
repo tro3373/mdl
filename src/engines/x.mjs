@@ -4,7 +4,7 @@
 // which is both richer and cheaper than parsing HTML.
 // API shape: https://github.com/FixTweet/FxTwitter (packages/atmosphere/src/types/api-schemas.ts)
 
-import { escapeMd } from '../markdown.mjs';
+import { escapeMd, quoteMd } from '../markdown.mjs';
 import { hasArticleBody, renderArticleBody, renderArticleTitle } from './x-article.mjs';
 import { renderMedia } from './x-media.mjs';
 
@@ -146,11 +146,7 @@ function renderQuote(quote, imageStyle) {
   if (media) blocks.push(media);
   if (quote.url) blocks.push(`<${quote.url}>`);
   if (blocks.length === 0) return '';
-  return blocks
-    .join('\n\n')
-    .split('\n')
-    .map((l) => (l ? `> ${l}` : '>'))
-    .join('\n');
+  return quoteMd(blocks.join('\n\n'));
 }
 
 // API v1 returns the handle and the status id as two strings, v2 one object.

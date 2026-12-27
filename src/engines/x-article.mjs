@@ -1,4 +1,4 @@
-import { escapeMd } from '../markdown.mjs';
+import { escapeMd, quoteMd } from '../markdown.mjs';
 import { renderMedia } from './x-media.mjs';
 
 const STYLE_MARKS = { Bold: '**', Italic: '*', Strikethrough: '~~' };
@@ -11,14 +11,10 @@ const GROUP_SEPARATORS = {
   blockquote: '\n>\n',
 };
 
-function escapeAt(text, atLineStart) {
-  return atLineStart ? escapeMd(text) : escapeMd(`x${text}`).slice(1);
-}
-
 function renderLink(text, url) {
   if (text === url) return `<${url}>`;
   const target = /[\s()]/.test(url) ? `<${url}>` : url;
-  return `[${escapeAt(text, false)}](${target})`;
+  return `[${escapeMd(text, { atLineStart: false })}](${target})`;
 }
 
 function collectLinks(block, chars, entities) {
@@ -100,7 +96,7 @@ function renderInline(block, entities) {
       heldSpace += lead;
       const atLineStart = out === '' || heldSpace.includes('\n');
       changeMarks(marks);
-      out += url ? renderLink(core, url) : escapeAt(core, atLineStart);
+      out += url ? renderLink(core, url) : escapeMd(core, { atLineStart });
       heldSpace = piece.slice(lead.length + core.length);
     }
   }
@@ -110,6 +106,7 @@ function renderInline(block, entities) {
 }
 
 function toMedia(info) {
+  if (!info) return null;
   if (info.__typename === 'ApiImage') return { photos: [{ url: info.original_img_url }] };
   const [best] = (info.variants || [])
     .filter((v) => v.content_type === 'video/mp4')
@@ -133,7 +130,7 @@ function warnSkipped(what) {
 
 function renderMediaEntity(data, { mediaInfo, imageStyle }) {
   const items = (data.mediaItems || []).map(({ mediaId }) => {
-    const media = mediaInfo.has(mediaId) ? toMedia(mediaInfo.get(mediaId)) : null;
+    const media = toMedia(mediaInfo.get(mediaId));
     return media ? renderMedia(media, imageStyle) : warnSkipped(`media ${mediaId}`);
   });
   if (data.caption) items.push(escapeMd(data.caption));
@@ -176,7 +173,7 @@ function renderBlock(block, position, ctx) {
     case 'header-two':
       return renderHeading(text, ctx.level + 2);
     case 'blockquote':
-      return prefixLines(text, '> ', '> ');
+      return quoteMd(text);
     case 'unordered-list-item':
       return prefixLines(text, '- ', '  ');
     case 'ordered-list-item': {
@@ -201,8 +198,7 @@ export function hasArticleBody(article) {
 }
 
 export function renderArticleBody(article, { imageStyle, level }) {
-  const cover = article.cover_media?.media_info;
-  const coverMd = cover ? renderMedia(toMedia(cover), imageStyle) : '';
+  const coverMd = renderMedia(toMedia(article.cover_media?.media_info), imageStyle);
   if (!hasArticleBody(article)) {
     warnSkipped('body missing from the API response');
     return [coverMd, escapeMd(article.preview_text || '')].filter(Boolean).join('\n\n');
