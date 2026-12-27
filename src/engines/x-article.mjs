@@ -1,7 +1,3 @@
-// X Articles arrive as Draft.js content state: a list of typed blocks, plus an
-// entity map that ranges inside the blocks point into.
-// https://github.com/FixTweet/FxTwitter (packages/atmosphere/src/types/api-schemas.ts)
-
 import { escapeMd } from '../markdown.mjs';
 import { renderMedia } from './x-media.mjs';
 
@@ -77,20 +73,19 @@ function splitRuns(block, chars, entities) {
   return runs;
 }
 
-// Emphasis marks must touch non-space text and cannot span a line break, so
-// whitespace is held back until the marks around it are settled.
 function renderInline(block, entities) {
   let out = '';
-  let gap = '';
-  let open = [];
+  let heldSpace = '';
+  let openMarks = [];
 
-  const switchTo = (marks) => {
+  const changeMarks = (marks) => {
     let keep = 0;
-    while (keep < open.length && open[keep] === marks[keep]) keep++;
-    if (gap.includes('\n')) keep = 0;
-    out += open.slice(keep).reverse().join('') + gap + marks.slice(keep).join('');
-    gap = '';
-    open = marks;
+    while (keep < openMarks.length && openMarks[keep] === marks[keep]) keep++;
+    const crossesLineBreak = heldSpace.includes('\n');
+    if (crossesLineBreak) keep = 0;
+    out += openMarks.slice(keep).reverse().join('') + heldSpace + marks.slice(keep).join('');
+    heldSpace = '';
+    openMarks = marks;
   };
 
   for (const { text, marks, url } of splitRuns(block, Array.from(block.text), entities)) {
@@ -98,19 +93,19 @@ function renderInline(block, entities) {
     for (const piece of pieces) {
       const core = piece.trim();
       if (!core) {
-        gap += piece;
+        heldSpace += piece;
         continue;
       }
       const lead = piece.slice(0, piece.indexOf(core));
-      gap += lead;
-      const atLineStart = out === '' || gap.includes('\n');
-      switchTo(marks);
+      heldSpace += lead;
+      const atLineStart = out === '' || heldSpace.includes('\n');
+      changeMarks(marks);
       out += url ? renderLink(core, url) : escapeAt(core, atLineStart);
-      gap = piece.slice(lead.length + core.length);
+      heldSpace = piece.slice(lead.length + core.length);
     }
   }
-  gap = '';
-  switchTo([]);
+  heldSpace = '';
+  changeMarks([]);
   return out;
 }
 
