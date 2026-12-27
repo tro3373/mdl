@@ -102,6 +102,16 @@ test('記事のブロックを Markdown にする', () => {
       want: 'a\n\nb',
     },
     {
+      name: '空のブロックを挟んでも番号は続く',
+      blocks: [
+        block('ordered-list-item', 'a'),
+        block('ordered-list-item', 'b'),
+        block('unstyled', ''),
+        block('ordered-list-item', 'c'),
+      ],
+      want: '1. a\n2. b\n3. c',
+    },
+    {
       name: '行頭の記号だけをエスケープする',
       blocks: [
         block('unstyled', '- a - b', {

@@ -223,12 +223,10 @@ export function renderArticleBody(article, { imageStyle, level }) {
   let prevType = '';
   let position = 0;
   for (const block of article.content.blocks) {
-    position = block.type === prevType ? position + 1 : 1;
-    const md = renderBlock(block, position, ctx);
-    if (!md) {
-      if (block.type === prevType) position--;
-      continue;
-    }
+    const next = block.type === prevType ? position + 1 : 1;
+    const md = renderBlock(block, next, ctx);
+    if (!md) continue;
+    position = next;
     const grouped = block.type === prevType && GROUP_SEPARATORS[block.type];
     if (out) out += grouped || '\n\n';
     out += md;
