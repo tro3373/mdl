@@ -153,6 +153,39 @@ test('記事の装飾とリンク', () => {
       want: '**a**\n**b**',
     },
     {
+      name: '記号の内側が約物で外側が文字なら、タグで出す',
+      block: block('unstyled', 'これは「大事」です', {
+        inlineStyleRanges: [{ offset: 3, length: 4, style: 'Bold' }],
+      }),
+      want: 'これは<strong>「大事」</strong>です',
+    },
+    {
+      name: '記号の外側が空白か行の端なら、約物でも ** で出す',
+      block: block('unstyled', '「大事」 です', {
+        inlineStyleRanges: [{ offset: 0, length: 4, style: 'Bold' }],
+      }),
+      want: '**「大事」** です',
+    },
+    {
+      name: '部分的に重なる装飾はタグで出す',
+      block: block('unstyled', 'abc', {
+        inlineStyleRanges: [
+          { offset: 0, length: 2, style: 'Italic' },
+          { offset: 1, length: 2, style: 'Bold' },
+        ],
+      }),
+      want: '<em>a</em><strong><em>b</em>c</strong>',
+    },
+    {
+      name: 'リンクの文字の一部だけの装飾を残す',
+      block: block('unstyled', 'docs here', {
+        ...link(0, 9),
+        inlineStyleRanges: [{ offset: 5, length: 4, style: 'Bold' }],
+      }),
+      url: 'https://example.com/',
+      want: '[docs **here**](https://example.com/)',
+    },
+    {
       name: '重なる装飾は入れ子にする',
       block: block('unstyled', 'abc', {
         inlineStyleRanges: [
@@ -291,32 +324,59 @@ const text = (id, body, screenName = 'jack') =>
     author: { screen_name: screenName, name: screenName },
   });
 
-async function runWith(t, thread) {
-  t.mock.method(process.stderr, 'write', () => true);
-  t.mock.method(globalThis, 'fetch', async (url) => {
-    if (String(url).endsWith('/2/thread/20')) return thread();
-    return Response.json({ code: 200, tweet: text('20', 'first') });
+test('題の改行は 1 つの空白にする', () => {
+  const tweet = post({
+    article: { ...article([block('unstyled', 'body')]), title: ' An\n---\nArticle ' },
   });
-  const result = await run({ url: 'https://x.com/jack/status/20' });
-  return result.markdown;
+  assert.equal(buildTitle(tweet), 'An --- Article');
+});
+
+test('描けないブロックは警告を出して飛ばす', (t) => {
+  const warnings = captureStderr(t);
+  const entityMap = [entity(0, 'UNKNOWN'), entity(1, 'MEDIA', { mediaItems: [{ mediaId: 'x' }] })];
+  assert.equal(bodyOf([block('unstyled', 'a'), atomic(0), atomic(1)], { entityMap }), 'a');
+  assert.match(warnings.join(''), /UNKNOWN/);
+  assert.match(warnings.join(''), /media x/);
+});
+
+function captureStderr(t) {
+  const written = [];
+  t.mock.method(process.stderr, 'write', (chunk) => written.push(String(chunk)));
+  return written;
 }
 
+async function runWith(t, routes) {
+  const warnings = captureStderr(t);
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { pathname } = new URL(url);
+    if (pathname === '/status/20') {
+      return Response.json({ code: 200, tweet: text('20', 'first') });
+    }
+    return routes[pathname]();
+  });
+  const { markdown } = await run({ url: 'https://x.com/jack/status/20' });
+  t.mock.restoreAll();
+  return { markdown, warnings: warnings.join('') };
+}
+
+const threadOf = (...posts) => ({
+  '/2/thread/20': () => Response.json({ code: 200, thread: posts }),
+});
+
 test('run は渡した投稿より後ろの本人の投稿だけを Thread に出す', async (t) => {
-  const md = await runWith(t, () =>
-    Response.json({
-      code: 200,
-      thread: [
-        text('19', 'earlier'),
-        text('20', 'first'),
-        text('21', 'second'),
-        text('22', 'stranger', 'other'),
-        { type: 'tombstone', message: 'deleted' },
-        text('23', 'third'),
-      ],
-    })
+  const { markdown, warnings } = await runWith(
+    t,
+    threadOf(
+      text('19', 'earlier'),
+      text('20', 'first'),
+      text('21', 'second'),
+      text('22', 'stranger', 'other'),
+      { type: 'tombstone', message: 'deleted', author: { screen_name: 'jack' } },
+      text('23', 'third')
+    )
   );
   assert.equal(
-    md.slice(md.indexOf('## Thread')),
+    markdown.slice(markdown.indexOf('## Thread')),
     [
       '## Thread',
       'second',
@@ -326,22 +386,51 @@ test('run は渡した投稿より後ろの本人の投稿だけを Thread に�
       '-- <https://x.com/jack/status/23> 2006-03-21 20:50 UTC\n',
     ].join('\n\n')
   );
-  assert.doesNotMatch(md, /earlier|stranger|deleted/);
+  assert.doesNotMatch(markdown, /earlier|stranger|undefined/);
+  assert.equal(warnings, '');
 });
 
-test('run は続きが無いか、スレッドを取れないとき、投稿だけを出す', async (t) => {
-  const cases = [
-    () => Response.json({ code: 200, thread: [text('20', 'first')] }),
-    () => Response.json({ code: 404, thread: null }),
-    () => Response.json({ code: 200, thread: [text('99', 'unrelated')] }),
-    () => {
+test('run は続きが無ければ、警告を出さずに投稿だけを出す', async (t) => {
+  const { markdown, warnings } = await runWith(t, threadOf(text('20', 'first')));
+  assert.match(markdown, /^first$/m);
+  assert.doesNotMatch(markdown, /## Thread/);
+  assert.equal(warnings, '');
+});
+
+test('run はスレッドを取れなければ、警告を出して投稿だけを出す', async (t) => {
+  const cases = {
+    'スレッドが無い': () => Response.json({ code: 404, thread: null }),
+    '渡した投稿が入っていない': () =>
+      Response.json({ code: 200, thread: [text('99', 'unrelated')] }),
+    '通信に失敗': () => {
       throw new Error('offline');
     },
-  ];
-  for (const thread of cases) {
-    const md = await runWith(t, thread);
-    assert.match(md, /^first$/m);
-    assert.doesNotMatch(md, /## Thread/);
-    t.mock.restoreAll();
+  };
+  for (const [name, respond] of Object.entries(cases)) {
+    const { markdown, warnings } = await runWith(t, { '/2/thread/20': respond });
+    assert.match(markdown, /^first$/m, name);
+    assert.doesNotMatch(markdown, /## Thread/, name);
+    assert.match(warnings, /saving the post alone/, name);
   }
+});
+
+test('run は続きの投稿が引用した記事の本文を取り直す', async (t) => {
+  const quoting = (blocks) => ({
+    ...text('21', 'second'),
+    quote: post({ article: article(blocks) }),
+  });
+  const full = await runWith(t, {
+    ...threadOf(text('20', 'first'), quoting([])),
+    '/status/21': () =>
+      Response.json({ code: 200, tweet: quoting([block('unstyled', 'full body')]) }),
+  });
+  assert.match(full.markdown, /^> full body$/m);
+  assert.equal(full.warnings, '');
+
+  const failed = await runWith(t, {
+    ...threadOf(text('20', 'first'), quoting([])),
+    '/status/21': () => Response.json({ code: 500 }),
+  });
+  assert.match(failed.markdown, /^> preview$/m);
+  assert.match(failed.warnings, /saving the article preview only/);
 });

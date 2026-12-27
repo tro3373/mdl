@@ -1,7 +1,17 @@
 import { escapeMd, quoteMd } from '../markdown.mjs';
 import { renderMedia } from './x-media.mjs';
 
-const STYLE_MARKS = { Bold: '**', Italic: '*', Strikethrough: '~~' };
+const MARKDOWN_MARKS = {
+  Bold: ['**', '**'],
+  Italic: ['*', '*'],
+  Strikethrough: ['~~', '~~'],
+};
+
+const HTML_MARKS = {
+  Bold: ['<strong>', '</strong>'],
+  Italic: ['<em>', '</em>'],
+  Strikethrough: ['<del>', '</del>'],
+};
 
 const MENTION_URL = /^(https:\/\/x\.com\/)@/;
 
@@ -10,12 +20,6 @@ const GROUP_SEPARATORS = {
   'unordered-list-item': '\n',
   blockquote: '\n>\n',
 };
-
-function renderLink(text, url) {
-  if (text === url) return `<${url}>`;
-  const target = /[\s()]/.test(url) ? `<${url}>` : url;
-  return `[${escapeMd(text, { atLineStart: false })}](${target})`;
-}
 
 function collectLinks(block, chars, entities) {
   const links = [];
@@ -36,56 +40,105 @@ function collectLinks(block, chars, entities) {
 
 // Ranges count code points, JS string indices count UTF-16 code units.
 function splitRuns(block, chars, entities) {
-  const styles = (block.inlineStyleRanges || []).filter((r) => STYLE_MARKS[r.style]);
-  const marksAt = (pos) =>
-    Object.keys(STYLE_MARKS)
-      .filter((name) =>
-        styles.some(
-          (r) => r.style === name && r.offset <= pos && pos < r.offset + r.length
-        )
-      )
-      .map((name) => STYLE_MARKS[name]);
-
-  const cuts = styles.flatMap((r) => [r.offset, r.offset + r.length]);
-  const runs = [];
-  const pushText = (from, to) => {
-    const inside = cuts.filter((c) => from < c && c < to);
+  const ranges = (block.inlineStyleRanges || []).filter((r) => MARKDOWN_MARKS[r.style]);
+  const stylesAt = (pos) =>
+    Object.keys(MARKDOWN_MARKS).filter((style) =>
+      ranges.some((r) => r.style === style && r.offset <= pos && pos < r.offset + r.length)
+    );
+  const styledRuns = (from, to) => {
+    const inside = ranges
+      .flatMap((r) => [r.offset, r.offset + r.length])
+      .filter((cut) => from < cut && cut < to);
     const points = [...new Set([from, ...inside, to])].sort((a, b) => a - b);
-    for (let i = 0; i + 1 < points.length; i++) {
-      const text = chars.slice(points[i], points[i + 1]).join('');
-      runs.push({ text, marks: marksAt(points[i]) });
-    }
+    return points.slice(1).map((end, i) => ({
+      text: chars.slice(points[i], end).join(''),
+      styles: stylesAt(points[i]),
+    }));
   };
 
   let cur = 0;
+  const runs = [];
   for (const { start, end, url } of collectLinks(block, chars, entities)) {
     if (start < cur || end > chars.length) continue;
-    pushText(cur, start);
-    const text = chars.slice(start, end).join('');
-    runs.push({ text, marks: marksAt(start), url });
+    runs.push(...styledRuns(cur, start), linkRun(styledRuns(start, end), url));
     cur = end;
   }
-  pushText(cur, chars.length);
+  runs.push(...styledRuns(cur, chars.length));
   return runs;
 }
 
-function renderInline(block, entities) {
-  let out = '';
-  let heldSpace = '';
-  let openMarks = [];
+function linkRun(parts, url) {
+  const shared = parts[0].styles.filter((s) => parts.every((p) => p.styles.includes(s)));
+  return {
+    text: parts.map((p) => p.text).join(''),
+    styles: shared,
+    url,
+    label: parts.map((p) => ({
+      text: p.text,
+      styles: p.styles.filter((s) => !shared.includes(s)),
+    })),
+  };
+}
 
-  const changeMarks = (marks) => {
+function renderLink({ text, url, label }, marks) {
+  if (text === url) return { md: `<${url}>`, safe: true };
+  const target = /[\s()]/.test(url) ? `<${url}>` : url;
+  const { md, safe } = renderRuns(label, marks, { atLineStart: false });
+  return { md: `[${md}](${target})`, safe };
+}
+
+const ENDS_WITH_PUNCTUATION = /[\p{P}\p{S}]$/u;
+const STARTS_WITH_PUNCTUATION = /^[\p{P}\p{S}]/u;
+
+// https://spec.commonmark.org/0.31.2/#emphasis-and-strong-emphasis
+function marksTakeEffect({ before, closing, space, opening, after }) {
+  if (closing.length > 1 || opening.length > 1) return false;
+  if (closing.length && opening.length && !space) return false;
+  const closes =
+    !closing.length ||
+    !ENDS_WITH_PUNCTUATION.test(before) ||
+    space !== '' ||
+    after === '' ||
+    STARTS_WITH_PUNCTUATION.test(after);
+  const opens =
+    !opening.length ||
+    !STARTS_WITH_PUNCTUATION.test(after) ||
+    space !== '' ||
+    before === '' ||
+    ENDS_WITH_PUNCTUATION.test(before);
+  return closes && opens;
+}
+
+function renderRuns(runs, marks, { atLineStart }) {
+  let md = '';
+  let safe = true;
+  let heldSpace = '';
+  let openStyles = [];
+
+  const append = (styles, text) => {
     let keep = 0;
-    while (keep < openMarks.length && openMarks[keep] === marks[keep]) keep++;
+    while (keep < openStyles.length && openStyles[keep] === styles[keep]) keep++;
     const crossesLineBreak = heldSpace.includes('\n');
     if (crossesLineBreak) keep = 0;
-    out += openMarks.slice(keep).reverse().join('') + heldSpace + marks.slice(keep).join('');
+    const closing = openStyles.slice(keep).reverse();
+    const opening = styles.slice(keep);
+    safe &&= marksTakeEffect({
+      before: md,
+      closing,
+      space: heldSpace,
+      opening,
+      after: text,
+    });
+    md += closing.map((s) => marks[s][1]).join('');
+    md += heldSpace;
+    md += opening.map((s) => marks[s][0]).join('');
+    md += text;
     heldSpace = '';
-    openMarks = marks;
+    openStyles = styles;
   };
 
-  for (const { text, marks, url } of splitRuns(block, Array.from(block.text), entities)) {
-    const pieces = url ? [text] : text.split(/(\s*\n\s*)/);
+  for (const run of runs) {
+    const pieces = run.url ? [run.text] : run.text.split(/(\s*\n\s*)/);
     for (const piece of pieces) {
       const core = piece.trim();
       if (!core) {
@@ -94,15 +147,27 @@ function renderInline(block, entities) {
       }
       const lead = piece.slice(0, piece.indexOf(core));
       heldSpace += lead;
-      const atLineStart = out === '' || heldSpace.includes('\n');
-      changeMarks(marks);
-      out += url ? renderLink(core, url) : escapeMd(core, { atLineStart });
+      if (run.url) {
+        const link = renderLink(run, marks);
+        safe &&= link.safe;
+        append(run.styles, link.md);
+      }
+      if (!run.url) {
+        const startsLine = (md === '' && atLineStart) || heldSpace.includes('\n');
+        append(run.styles, escapeMd(core, { atLineStart: startsLine }));
+      }
       heldSpace = piece.slice(lead.length + core.length);
     }
   }
   heldSpace = '';
-  changeMarks([]);
-  return out;
+  append([], '');
+  return { md, safe };
+}
+
+function renderInline(block, entities) {
+  const runs = splitRuns(block, Array.from(block.text), entities);
+  const { md, safe } = renderRuns(runs, MARKDOWN_MARKS, { atLineStart: true });
+  return safe ? md : renderRuns(runs, HTML_MARKS, { atLineStart: true }).md;
 }
 
 function toMedia(info) {

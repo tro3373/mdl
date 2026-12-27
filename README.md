@@ -134,7 +134,9 @@ read this <https://example.com/article>
 A post that is an X Article (long-form post) is saved with its full body. The
 article title becomes the document title and the `#` heading, in place of
 `<name> on X`. A quoted article is expanded inside the quote block. Posts
-embedded in an article are kept as links.
+embedded in an article are kept as links. Bold and italic text is written with
+`**` and `*`, or with HTML tags where Markdown would show the marks as text
+(for example `これは<strong>「大事」</strong>です`).
 
 When the author continued the post as a thread, the posts after the requested
 one follow in a `## Thread` section. Earlier posts of the thread and replies by

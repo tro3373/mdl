@@ -173,7 +173,7 @@ export function postedAt(tweet) {
 }
 
 export function buildTitle(tweet) {
-  if (tweet.article?.title) return tweet.article.title.trim();
+  if (tweet.article?.title) return tweet.article.title.replace(/\s+/g, ' ').trim();
   const label = authorLabel(tweet.author);
   return label ? `${label} on X` : 'X';
 }
@@ -228,35 +228,63 @@ export function tweetToMarkdown(tweet, opts = {}) {
   return `${parts.filter(Boolean).join('\n\n')}\n`;
 }
 
-async function fetchJson(path) {
+async function fetchJson(path, { signal } = {}) {
   const res = await fetch(`${apiBase()}${path}`, {
     redirect: 'follow',
     headers: { Accept: 'application/json' },
+    signal,
   });
   return res.json();
 }
 
-async function fetchThread(id) {
+const OPTIONAL_FETCH_TIMEOUT_MS = 20_000;
+
+async function fetchOptional(path, pick, consequence) {
   try {
-    const payload = await fetchJson(`/2/thread/${id}`);
-    if (Array.isArray(payload?.thread)) return payload.thread;
+    const signal = AbortSignal.timeout(OPTIONAL_FETCH_TIMEOUT_MS);
+    const payload = await fetchJson(path, { signal });
+    const found = pick(payload);
+    if (found) return found;
     process.stderr.write(
-      `==> fxtwitter returned no thread, saving the post alone: ${payload?.code ?? '?'}\n`
+      `==> fxtwitter returned nothing usable for ${path}, ${consequence}: ${payload?.code ?? '?'}\n`
     );
   } catch (err) {
     process.stderr.write(
-      `==> fxtwitter thread fetch failed, saving the post alone: ${err.message}\n`
+      `==> fxtwitter fetch failed for ${path}, ${consequence}: ${err.message}\n`
     );
   }
-  return [];
+  return null;
 }
 
 function postsAfter(thread, tweet) {
   const at = thread.findIndex((t) => t.id === tweet.id);
-  if (at < 0) return [];
+  if (at < 0) return null;
   return thread
     .slice(at + 1)
-    .filter((t) => t.author?.screen_name === tweet.author?.screen_name);
+    .filter(
+      (t) => t.type !== 'tombstone' && t.author?.screen_name === tweet.author?.screen_name
+    );
+}
+
+// API v2 threads leave out the body of articles that their posts quote.
+async function withArticleBodies(post) {
+  const articles = [post.article, post.quote?.article].filter(Boolean);
+  if (articles.every(hasArticleBody)) return post;
+  const full = await fetchOptional(
+    `/status/${post.id}`,
+    (payload) => payload?.tweet || payload?.status,
+    'saving the article preview only'
+  );
+  return full || post;
+}
+
+async function fetchContinuation(tweet) {
+  const posts = await fetchOptional(
+    `/2/thread/${tweet.id}`,
+    (payload) => Array.isArray(payload?.thread) && postsAfter(payload.thread, tweet),
+    'saving the post alone'
+  );
+  return Promise.all((posts || []).map(withArticleBodies));
 }
 
 export async function run({ url, imageStyle }) {
@@ -279,7 +307,7 @@ export async function run({ url, imageStyle }) {
     return null;
   }
 
-  const continuation = postsAfter(await fetchThread(id), tweet);
+  const continuation = await fetchContinuation(tweet);
   return {
     markdown: tweetToMarkdown(tweet, { imageStyle, continuation }),
     title: buildTitle(tweet),
