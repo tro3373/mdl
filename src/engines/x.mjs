@@ -5,6 +5,8 @@
 // API shape: https://github.com/FixTweet/FxTwitter (packages/atmosphere/src/types/api-schemas.ts)
 
 import { escapeMd } from '../markdown.mjs';
+import { hasArticleBody, renderArticleBody, renderArticleTitle } from './x-article.mjs';
+import { renderMedia } from './x-media.mjs';
 
 const DEFAULT_API_BASE = 'https://api.fxtwitter.com';
 
@@ -82,31 +84,6 @@ export function renderText(rawText, fallbackText = '') {
   return out.trim();
 }
 
-function renderImage(url, alt, imageStyle) {
-  if (imageStyle === 'noImage') return '';
-  if (imageStyle === 'obsidian' || imageStyle === 'obsidian-nofolder') {
-    return `![[${url}]]`;
-  }
-  return `![${alt}](${url})`;
-}
-
-function renderMedia(media, imageStyle) {
-  if (!media) return '';
-  const out = [];
-  for (const photo of media.photos || []) {
-    out.push(renderImage(photo.url, photo.altText || 'photo', imageStyle));
-  }
-  for (const video of media.videos || []) {
-    const label = video.type === 'gif' ? 'GIF' : 'Video';
-    const thumb = video.thumbnail_url
-      ? renderImage(video.thumbnail_url, label, imageStyle)
-      : '';
-    out.push(thumb ? `${thumb}\n\n[${label}](${video.url})` : `[${label}](${video.url})`);
-  }
-  if (media.external?.url) out.push(`[Video](${media.external.url})`);
-  return out.filter(Boolean).join('\n\n');
-}
-
 function renderCard(card) {
   if (!card?.url) return '';
   const heading = card.title
@@ -134,6 +111,23 @@ function authorLabel(author) {
   return author.name || handle;
 }
 
+const ARTICLE_LINK_ONLY = /^https:\/\/(?:x|twitter)\.com\/i\/article\/\d+$/;
+
+function renderPostText(tweet) {
+  const redundant =
+    hasArticleBody(tweet.article) && ARTICLE_LINK_ONLY.test((tweet.text || '').trim());
+  return redundant ? '' : renderText(tweet.raw_text, tweet.text);
+}
+
+function renderNestedArticle(article, imageStyle, level) {
+  return [
+    renderArticleTitle(article, level),
+    renderArticleBody(article, { imageStyle, level }),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 function renderQuote(quote, imageStyle) {
   if (!quote) return '';
   if (quote.type === 'tombstone') {
@@ -145,8 +139,9 @@ function renderQuote(quote, imageStyle) {
   if (label) {
     blocks.push(quote.author?.url ? `**[${label}](${quote.author.url})**` : `**${label}**`);
   }
-  const body = renderText(quote.raw_text, quote.text);
-  if (body) blocks.push(body);
+  const text = renderPostText(quote);
+  if (text) blocks.push(text);
+  if (quote.article) blocks.push(renderNestedArticle(quote.article, imageStyle, 2));
   const media = renderMedia(quote.media, imageStyle);
   if (media) blocks.push(media);
   if (quote.url) blocks.push(`<${quote.url}>`);
@@ -175,45 +170,99 @@ export function postedAt(tweet) {
 }
 
 export function buildTitle(tweet) {
+  if (tweet.article?.title) return tweet.article.title.trim();
   const label = authorLabel(tweet.author);
   return label ? `${label} on X` : 'X';
 }
 
+function renderAttachments(tweet, imageStyle) {
+  return [
+    renderMedia(tweet.media, imageStyle),
+    renderPoll(tweet.poll),
+    renderCard(tweet.card),
+    renderQuote(tweet.quote, imageStyle),
+  ];
+}
+
+function renderPostedAt(tweet) {
+  const iso = postedAt(tweet);
+  return iso ? ` ${iso.slice(0, 16).replace('T', ' ')} UTC` : '';
+}
+
+function renderContinuation(tweet, imageStyle) {
+  return [
+    renderPostText(tweet),
+    tweet.article ? renderNestedArticle(tweet.article, imageStyle, 3) : '',
+    ...renderAttachments(tweet, imageStyle),
+    `-- <${tweet.url}>${renderPostedAt(tweet)}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 export function tweetToMarkdown(tweet, opts = {}) {
   const imageStyle = opts.imageStyle || 'default';
-  const iso = postedAt(tweet);
-  const parts = [`# ${buildTitle(tweet)}`];
-
-  const push = (s) => {
-    if (s) parts.push(s);
-  };
-  push(renderReplyingTo(tweet.replying_to));
-  push(renderText(tweet.raw_text, tweet.text));
-  push(renderMedia(tweet.media, imageStyle));
-  push(renderPoll(tweet.poll));
-  push(renderCard(tweet.card));
-  push(renderQuote(tweet.quote, imageStyle));
-
+  const continuation = opts.continuation || [];
   const label = authorLabel(tweet.author);
   const author = tweet.author?.url ? `[${label}](${tweet.author.url})` : label;
-  const when = iso ? ` ${iso.slice(0, 16).replace('T', ' ')} UTC` : '';
-  push(`-- ${author}${when}`);
 
-  return `${parts.join('\n\n')}\n`;
+  const parts = [
+    tweet.article?.title
+      ? renderArticleTitle(tweet.article, 1)
+      : `# ${buildTitle(tweet)}`,
+    renderReplyingTo(tweet.replying_to),
+    renderPostText(tweet),
+    tweet.article ? renderArticleBody(tweet.article, { imageStyle, level: 1 }) : '',
+    ...renderAttachments(tweet, imageStyle),
+    `-- ${author}${renderPostedAt(tweet)}`,
+  ];
+  if (continuation.length > 0) {
+    parts.push(
+      '## Thread',
+      continuation.map((t) => renderContinuation(t, imageStyle)).join('\n\n---\n\n')
+    );
+  }
+  return `${parts.filter(Boolean).join('\n\n')}\n`;
+}
+
+async function fetchJson(path) {
+  const res = await fetch(`${apiBase()}${path}`, {
+    redirect: 'follow',
+    headers: { Accept: 'application/json' },
+  });
+  return res.json();
+}
+
+async function fetchThread(id) {
+  try {
+    const payload = await fetchJson(`/2/thread/${id}`);
+    if (Array.isArray(payload?.thread)) return payload.thread;
+    process.stderr.write(
+      `==> fxtwitter returned no thread, saving the post alone: ${payload?.code ?? '?'}\n`
+    );
+  } catch (err) {
+    process.stderr.write(
+      `==> fxtwitter thread fetch failed, saving the post alone: ${err.message}\n`
+    );
+  }
+  return [];
+}
+
+function postsAfter(thread, tweet) {
+  const at = thread.findIndex((t) => t.id === tweet.id);
+  if (at < 0) return [];
+  return thread
+    .slice(at + 1)
+    .filter((t) => t.author?.screen_name === tweet.author?.screen_name);
 }
 
 export async function run({ url, imageStyle }) {
   const id = parseStatusId(url);
   if (!id) return null;
 
-  const endpoint = `${apiBase()}/status/${id}`;
   let payload;
   try {
-    const res = await fetch(endpoint, {
-      redirect: 'follow',
-      headers: { Accept: 'application/json' },
-    });
-    payload = await res.json();
+    payload = await fetchJson(`/status/${id}`);
   } catch (err) {
     process.stderr.write(`==> fxtwitter fetch failed: ${err.message}\n`);
     return null;
@@ -227,8 +276,9 @@ export async function run({ url, imageStyle }) {
     return null;
   }
 
+  const continuation = postsAfter(await fetchThread(id), tweet);
   return {
-    markdown: tweetToMarkdown(tweet, { imageStyle }),
+    markdown: tweetToMarkdown(tweet, { imageStyle, continuation }),
     title: buildTitle(tweet),
     source: tweet.url || url,
     meta: {

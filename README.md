@@ -131,9 +131,29 @@ read this <https://example.com/article>
 > <https://example.com/article>
 ```
 
+A post that is an X Article (long-form post) is saved with its full body. The
+article title becomes the document title and the `#` heading, in place of
+`<name> on X`. A quoted article is expanded inside the quote block. Posts
+embedded in an article are kept as links.
+
+When the author continued the post as a thread, the posts after the requested
+one follow in a `## Thread` section. Earlier posts of the thread and replies by
+other people are not included. If the thread cannot be fetched, a warning goes
+to stderr and the post is saved alone.
+
+```markdown
+-- [jack (@jack)](https://x.com/jack) 2006-03-21 20:50 UTC
+
+## Thread
+
+<next post>
+
+-- <https://x.com/jack/status/21> 2006-03-21 21:00 UTC
+```
+
 Covered: `t.co` links expanded to their real target, mentions/hashtags as
 links, photos (with alt text) and videos, polls, quoted posts, reply targets,
-and the link preview card. `--image-style` applies to post media.
+X Articles, threads, and the link preview card. `--image-style` applies to post media.
 
 Matched hosts are `x.com`, `twitter.com`, `vxtwitter.com`, `fxtwitter.com`,
 `fixupx.com` (plus `www.` / `mobile.`) on `/<user>/status/<id>` and
